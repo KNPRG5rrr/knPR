@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Приватный чат</title>
+<style>
+body{font-family:Arial; display:flex; justify-content:center; padding-top:20px; background:#f0f2f5;}
+#loginDiv,#chatDiv,#chatWindow{width:400px; background:white; padding:20px; border-radius:10px; box-shadow:0 4px 10px rgba(0,0,0,0.1);}
+#contacts{margin-bottom:10px;}
+#chat{border:1px solid #ccc; height:300px; overflow-y:scroll; padding:10px; margin-bottom:10px; border-radius:5px; background:#fafafa;}
+.message{margin:5px 0;}
+.message span{font-weight:bold; margin-right:5px;}
+button.delete{margin-left:5px; font-size:12px;}
+input,button{padding:5px;margin-bottom:5px;width:100%;}
+</style>
+</head>
+<body>
+
+<div id="loginDiv">
+<h2>Вход / Регистрация</h2>
+<input id="username" placeholder="Логин"><br>
+<input id="password" type="password" placeholder="Пароль"><br>
+<button onclick="register()">Регистрация</button>
+<button onclick="login()">Войти</button>
+<p id="loginMsg"></p>
+</div>
+
+<div id="chatDiv" style="display:none;">
+<h3>Контакты</h3>
+<div id="contacts"></div>
+<input id="newContact" placeholder="Добавить контакт"><br>
+<button onclick="addContact()">Добавить контакт</button>
+</div>
+
+<div id="chatWindow" style="display:none;">
+<h3 id="chatWith"></h3>
+<div id="chat"></div>
+<input id="msg" placeholder="Введите сообщение">
+<button onclick="sendMessage()">Отправить</button>
+<button onclick="backContacts()">Назад к контактам</button>
+</div>
+
+<script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+<script>
+const SERVER_URL = "https://c64b8f1b-caab-4249-9258-f0cb9ac11ecb-00-3tv4oshnskwz2.janeway.replit.dev";
+
+let socket = null;
+let currentUser = null;
+let currentChatUser = null;
+
+// Регистрация
+async function register(){
+    const username = document.getElementById('username').value.trim();
+    const password = document.getElementById('password').value.trim();
+    const res = await fetch(`${SERVER_URL}/register`, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username,password})
+    });
+    const data = await res.json();
+    document.getElementById('loginMsg').textContent = data.success ? "Регистрация успешна" : data.error;
+}
+
+// Вход
+async function login(){
+    const username = document.getElementById('username').value.trim();
+    const password = document.getElementById('password').value.trim();
+    const res = await fetch(`${SERVER_URL}/login`, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username,password})
+    });
+    const data = await res.json();
+    if(data.success){
+        currentUser = username;
+        document.getElementById('loginDiv').style.display='none';
+        document.getElementById('chatDiv').style.display='block';
+        loadContacts();
+        initSocket();
+    } else document.getElementById('loginMsg').textContent = data.error;
+}
+
+// Загрузка контактов
+async function loadContacts(){
+    const res = await fetch(`${SERVER_URL}/contacts/${currentUser}`);
+    const contacts = await res.json();
+    const div = document.getElementById('contacts');
+    div.innerHTML = contacts.map(c=>`<p>${c} <button onclick="openChat('${c}')">Чат</button></p>`).join('');
+}
+
+// Добавление контакта
+async function addContact(){
+    const contactName = document.getElementById('newContact').value.trim();
+    if(!contactName) return alert("Введите имя контакта");
+    const res = await fetch(`${SERVER_URL}/contacts/${currentUser}/add`, {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ contact: contactName })
+    });
+    const data = await res.json();
+    if(data.success){
+        document.getElementById('newContact').value='';
+        loadContacts();
+    } else {
+        alert(data.error);
+    }
+}
+
+// Инициализация Socket.IO
+function initSocket(){
+    socket = io(SERVER_URL);
+    socket.emit("setUser", currentUser);
+}
+
+// Открытие чата с пользователем
+function openChat(user){
+    currentChatUser = user;
+    document.getElementById('chatDiv').style.display='none';
+    document.getElementById('chatWindow').style.display='block';
+    document.getElementById('chatWith').textContent="Чат с "+user;
+    document.getElementById('chat').innerHTML="";
+    const key = [currentUser,user].sort().join("|");
+    socket.emit("joinRoom", key);
+    socket.on("chat history", history => history.forEach(addMessage));
+    socket.on("chat message", addMessage);
+    socket.on("delete message", id => {
+        const el=document.getElementById(id);
+        if(el) el.remove();
+    });
+}
+
+// Добавление сообщения
+function addMessage(data){
+    const p = document.createElement('div');
+    p.classList.add('message');
+    p.id = data.id;
+    p.innerHTML=`<span>${data.user}:</span> ${data.msg}`;
+    if(data.user === currentUser){
+        const btn = document.createElement('button');
+        btn.textContent="Удалить";
+        btn.classList.add('delete');
+        btn.onclick = ()=> socket.emit("delete message", data.id);
+        p.appendChild(btn);
+    }
+    document.getElementById('chat').appendChild(p);
+    document.getElementById('chat').scrollTop=document.getElementById('chat').scrollHeight;
+}
+
+// Отправка сообщения
+function sendMessage(){
+    const msg=document.getElementById('msg').value.trim();
+    if(!msg) return;
+    const data = { user: currentUser, msg };
+    socket.emit("chat message", data);
+    document.getElementById('msg').value='';
+}
+
+// Назад к контактам
+function backContacts(){
+    document.getElementById('chatWindow').style.display='none';
+    document.getElementById('chatDiv').style.display='block';
+}
+</script>
+</body>
+</html>
